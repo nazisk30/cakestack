@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CakeStack Admin – Order Dashboard</title>    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="icon" type="image/png" href="favicon.png" sizes="64x64">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp }  from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import {
+    getFirestore, collection, query, orderBy,
+    onSnapshot, doc, updateDoc, serverTimestamp, getCountFromServer
+  } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import {
+    getAuth, signInWithEmailAndPassword,
+    signOut, onAuthStateChanged
+  } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+
+  // ── Replace with your Firebase config ──
+  const firebaseConfig = {
+    apiKey:            "YOUR_API_KEY",
+    authDomain:        "YOUR_PROJECT.firebaseapp.com",
+    projectId:         "YOUR_PROJECT_ID",
+    storageBucket:     "YOUR_PROJECT.appspot.com",
+    messagingSenderId: "YOUR_SENDER_ID",
+    appId:             "YOUR_APP_ID"
+  };
+
+  const app  = initializeApp(firebaseConfig);
+  const db   = getFirestore(app);
+  const auth = getAuth(app);
+
+  let unsubOrders = null;
+
+  // Auth state
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      document.getElementById('loginScreen').style.display  = 'none';
+      document.getElementById('dashboard').style.display    = 'block';
+      document.getElementById('adminEmail').textContent     = user.email;
+      startListening();
+    } else {
+      document.getElementById('loginScreen').style.display  = 'flex';
+      document.getElementById('dashboard').style.display    = 'none';
+      if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+    }
+  });
+
+  // Login
+  window.adminLogin = async function() {
+    const email    = document.getElementById('loginEmail').value;
+    const password = document.getElementById('loginPass').value;
+    const btn      = document.getElementById('loginBtn');
+    btn.textContent = 'Logging in…'; btn.disabled = true;
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+    } catch (e) {
+      document.getElementById('loginError').textContent = 'Invalid credentials. Try again.';
+      btn.textContent = 'Login'; btn.disabled = false;
+    }
+  };
+
+  window.adminLogout = async function() {
+    await signOut(auth);
+  };
+
+  // Real-time order listener
+  function startListening() {
+    const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
+    unsubOrders = onSnapshot(q, (snap) => {
+      const orders = snap.docs.map(d => ({ _id: d.id, ...d.data() }));
+      window._renderOrders(orders);
+    });
+  }
+
+  // Update status
+  window._updateStatus = async function(firestoreId, status) {
+    await updateDoc(doc(db, 'orders', firestoreId), {
+      status,
+      updatedAt: serverTimestamp()
+    });
+    window._showToast('✅ Status updated to: ' + status);
+  };
+</script>
+
+<style>
+:root{
+  --rose:#f9e4e8;--rose-mid:#f2b8c6;--rose-deep:#d4788f;--rose-dark:#8a3d52;
+  --peach:#fdecd6;--peach-mid:#f8c89a;
+  --mint:#e3f4ee;--mint-mid:#9ddcc0;--mint-deep:#3dab7e;
+  --lavender:#ede8f9;--lavender-deep:#7b62d4;
+  --amber:#fff5df;--amber-mid:#f8c75a;--amber-deep:#c97d10;
+  --cream:#fdf8f2;--text:#3a2c2e;--text-soft:#7a6468;
+  --white:#fff;--shadow:rgba(212,120,143,.1);
+  --sidebar-w:240px;
+}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:'DM Sans',sans-serif;background:var(--cream);color:var(--text);}
+
+/* ── LOGIN ── */
+#loginScreen{
+  display:flex;align-items:center;justify-content:center;
+  min-height:100vh;background:linear-gradient(135deg,#fdf0f4,#fdecd6,#eef6f2);
+}
+.login-card{background:var(--white);border-radius:24px;padding:40px;width:100%;max-width:380px;box-shadow:0 12px 60px var(--shadow);}
+.login-logo{font-family:'Playfair Display',serif;font-size:24px;color:var(--rose-dark);margin-bottom:6px;}
+.login-logo span{color:var(--peach-mid);}
+.login-sub{font-size:13px;color:var(--text-soft);margin-bottom:28px;}
+.login-field{margin-bottom:14px;}
+.login-field label{display:block;font-size:12px;font-weight:500;color:var(--text-soft);margin-bottom:5px;}
+.login-field input{width:100%;border:1.5px solid var(--rose-mid);border-radius:10px;padding:10px 14px;font-size:14px;font-family:'DM Sans',sans-serif;outline:none;background:var(--cream);}
+.login-field input:focus{border-color:var(--rose-deep);}
+.login-btn{width:100%;background:var(--rose-dark);color:#fff;border:none;border-radius:32px;padding:13px;font-size:15px;font-family:'DM Sans',sans-serif;font-weight:500;cursor:pointer;margin-top:6px;transition:background .2s;}
+.login-btn:hover{background:#6f2e41;}
+.login-btn:disabled{background:#ccc;cursor:not-allowed;}
+.login-err{font-size:12px;color:#c0392b;margin-top:8px;text-align:center;}
+
+/* ── DASHBOARD LAYOUT ── */
+#dashboard{display:none;min-height:100vh;}
+.top-bar{
+  position:fixed;top:0;left:0;right:0;height:60px;z-index:50;
+  background:rgba(253,248,242,.95);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--rose-mid);
+  display:flex;align-items:center;justify-content:space-between;padding:0 24px;
+}
+.top-bar-logo{font-family:'Playfair Display',serif;font-size:18px;color:var(--rose-dark);}
+.top-bar-logo span{color:var(--peach-mid);}
+.top-bar-right{display:flex;align-items:center;gap:14px;}
+#adminEmail{font-size:13px;color:var(--text-soft);}
+.logout-btn{background:none;border:1.5px solid var(--rose-mid);border-radius:20px;padding:6px 16px;font-size:13px;font-family:'DM Sans',sans-serif;cursor:pointer;color:var(--text-soft);}
+.logout-btn:hover{background:var(--rose);}
+
+.main{padding-top:60px;display:flex;}
+
+/* ── SIDEBAR ── */
+.sidebar{
+  position:fixed;top:60px;left:0;bottom:0;width:var(--sidebar-w);
+  background:var(--white);border-right:1px solid var(--rose-mid);
+  padding:24px 16px;display:flex;flex-direction:column;gap:4px;overflow-y:auto;
+}
+.sidebar-label{font-size:11px;font-weight:600;color:var(--text-soft);text-transform:uppercase;letter-spacing:1px;padding:10px 10px 6px;}
+.sidebar-item{
+  display:flex;align-items:center;gap:10px;padding:9px 12px;
+  border-radius:12px;font-size:14px;cursor:pointer;transition:all .15s;
+  color:var(--text-soft);border:none;background:none;font-family:'DM Sans',sans-serif;
+  width:100%;text-align:left;
+}
+.sidebar-item:hover,.sidebar-item.active{background:var(--rose);color:var(--rose-dark);}
+.sidebar-item .si-icon{font-size:16px;width:20px;text-align:center;}
+.sidebar-badge{margin-left:auto;background:var(--rose-dark);color:#fff;border-radius:20px;font-size:11px;padding:1px 7px;font-weight:600;}
+
+/* ── CONTENT ── */
+.content{margin-left:var(--sidebar-w);flex:1;padding:28px 28px 40px;}
+
+/* ── STATS ── */
+.stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px;margin-bottom:28px;}
+.stat-card{background:var(--white);border-radius:16px;padding:18px 20px;border:1px solid rgba(242,184,198,.3);box-shadow:0 2px 12px var(--shadow);}
+.stat-label{font-size:12px;color:var(--text-soft);margin-bottom:6px;font-weight:500;}
+.stat-value{font-size:26px;font-weight:600;color:var(--rose-dark);line-height:1;}
+.stat-sub{font-size:11px;color:var(--text-soft);margin-top:4px;}
+
+/* ── FILTERS ── */
+.filters-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px;align-items:center;}
+.filter-chip{background:var(--white);border:1.5px solid var(--rose-mid);border-radius:20px;padding:6px 16px;font-size:13px;color:var(--text-soft);cursor:pointer;transition:all .15s;font-family:'DM Sans',sans-serif;}
+.filter-chip.active,.filter-chip:hover{background:var(--rose-dark);color:#fff;border-color:var(--rose-dark);}
+.search-box{margin-left:auto;position:relative;}
+.search-box input{border:1.5px solid var(--rose-mid);border-radius:20px;padding:7px 16px 7px 36px;font-size:13px;font-family:'DM Sans',sans-serif;outline:none;background:var(--white);width:200px;}
+.search-box::before{content:'🔍';position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:13px;}
+
+/* ── ORDERS TABLE ── */
+.orders-table-wrap{background:var(--white);border-radius:18px;border:1px solid rgba(242,184,198,.3);box-shadow:0 2px 12px var(--shadow);overflow:hidden;}
+.orders-table{width:100%;border-collapse:collapse;}
+.orders-table thead tr{background:var(--rose);border-bottom:1px solid var(--rose-mid);}
+.orders-table th{font-size:12px;font-weight:600;color:var(--rose-dark);padding:12px 16px;text-align:left;white-space:nowrap;}
+.orders-table tbody tr{border-bottom:1px solid rgba(242,184,198,.2);transition:background .1s;}
+.orders-table tbody tr:hover{background:rgba(249,228,232,.15);}
+.orders-table tbody tr:last-child{border-bottom:none;}
+.orders-table td{font-size:13px;padding:13px 16px;vertical-align:middle;}
+.order-id-cell{font-weight:600;color:var(--rose-dark);font-size:13px;}
+.customer-cell .c-name{font-weight:500;font-size:13px;}
+.customer-cell .c-phone{font-size:11px;color:var(--text-soft);}
+.items-cell{font-size:12px;color:var(--text-soft);}
+.amount-cell{font-weight:600;color:var(--text);}
+.advance-cell{font-size:12px;color:var(--mint-deep);font-weight:500;}
+.date-cell{font-size:12px;color:var(--text-soft);}
+
+/* STATUS BADGE */
+.status-badge{display:inline-block;font-size:11px;font-weight:600;padding:3px 10px;border-radius:20px;white-space:nowrap;}
+.s-pending{background:var(--peach);color:#7a5030;}
+.s-confirmed{background:var(--mint);color:#155a38;}
+.s-baking{background:var(--lavender);color:#4a2a8a;}
+.s-out_for_delivery{background:var(--amber);color:var(--amber-deep);}
+.s-delivered{background:#e3f9ec;color:#1a6b3a;}
+.s-cancelled{background:#fce8e8;color:#8a1a1a;}
+
+/* STATUS SELECT */
+.status-select{border:1.5px solid var(--rose-mid);border-radius:8px;padding:5px 8px;font-size:12px;font-family:'DM Sans',sans-serif;background:var(--cream);cursor:pointer;outline:none;color:var(--text);}
+
+/* ORDER DETAIL PANEL */
+.detail-overlay{position:fixed;inset:0;background:rgba(58,44,46,.45);z-index:200;display:none;}
+.detail-overlay.open{display:block;}
+.detail-panel{
+  position:fixed;top:0;right:0;bottom:0;width:100%;max-width:480px;
+  background:var(--cream);z-index:300;transform:translateX(100%);
+  transition:transform .32s cubic-bezier(.4,0,.2,1);
+  display:flex;flex-direction:column;box-shadow:-6px 0 40px rgba(58,44,46,.15);overflow-y:auto;
+}
+.detail-panel.open{transform:translateX(0);}
+.detail-header{padding:20px 24px;border-bottom:1px solid var(--rose-mid);display:flex;align-items:center;justify-content:space-between;}
+.detail-header h3{font-family:'Playfair Display',serif;font-size:18px;}
+.close-btn{background:none;border:none;font-size:18px;cursor:pointer;color:var(--text-soft);}
+.detail-body{padding:22px 24px;flex:1;}
+.detail-section{margin-bottom:22px;}
+.detail-section h4{font-size:11px;font-weight:600;color:var(--rose-deep);text-transform:uppercase;letter-spacing:1px;margin-bottom:12px;padding-bottom:6px;border-bottom:1px solid var(--rose-mid);}
+.detail-row{display:flex;justify-content:space-between;font-size:13px;padding:5px 0;}
+.detail-row span:first-child{color:var(--text-soft);}
+.detail-row span:last-child{font-weight:500;text-align:right;max-width:65%;}
+.detail-items{display:flex;flex-direction:column;gap:8px;}
+.detail-item{background:var(--white);border-radius:10px;padding:10px 14px;display:flex;align-items:center;gap:10px;border:1px solid rgba(242,184,198,.25);}
+.detail-item-emoji{font-size:24px;}
+.detail-item-info{flex:1;}
+.detail-item-info h5{font-size:13px;font-weight:500;}
+.detail-item-info p{font-size:11px;color:var(--text-soft);}
+.detail-item-price{font-size:13px;font-weight:600;color:var(--rose-dark);}
+.status-changer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;}
+.status-changer label{font-size:13px;color:var(--text-soft);}
+.status-changer select{border:1.5px solid var(--rose-mid);border-radius:10px;padding:8px 12px;font-size:13px;font-family:'DM Sans',sans-serif;background:var(--white);outline:none;flex:1;}
+.update-btn{background:var(--rose-dark);color:#fff;border:none;border-radius:20px;padding:8px 20px;font-size:13px;font-family:'DM Sans',sans-serif;cursor:pointer;transition:background .2s;white-space:nowrap;}
+.update-btn:hover{background:#6f2e41;}
+
+/* EMPTY STATE */
+.empty-state{text-align:center;padding:60px 20px;color:var(--text-soft);}
+.empty-state span{font-size:52px;display:block;margin-bottom:14px;}
+
+/* TOAST */
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--rose-dark);color:#fff;border-radius:24px;padding:11px 22px;font-size:14px;z-index:999;transition:transform .3s;pointer-events:none;white-space:nowrap;}
+.toast.show{transform:translateX(-50%) translateY(0);}
+
+@media(max-width:900px){
+  .sidebar{display:none;}
+  .content{margin-left:0;}
+}
+@media(max-width:600px){
+  .orders-table th:nth-child(5),.orders-table td:nth-child(5),
+  .orders-table th:nth-child(6),.orders-table td:nth-child(6){display:none;}
+}
+</style></head>
+<body>
+
+<!-- ── LOGIN SCREEN ── -->
+<div id="loginScreen">
+  <div class="login-card">
+    <div class="login-logo">Cake<span>Stack</span>.in</div>
+    <div class="login-sub">Admin Dashboard – Authorised Access Only</div>
+    <div class="login-field"><label>Email</label><input type="email" id="loginEmail" placeholder="admin@cakestack.in"></div>
+    <div class="login-field"><label>Password</label><input type="password" id="loginPass" placeholder="••••••••" onkeydown="if(event.key==='Enter')adminLogin()"></div>
+    <button class="login-btn" id="loginBtn" onclick="adminLogin()">Login to Dashboard</button>
+    <div class="login-err" id="loginError"></div>
+  </div>
+</div>
+
+<!-- ── DASHBOARD ── -->
+<div id="dashboard">
+  <!-- TOP BAR -->
+  <div class="top-bar">
+    <div class="top-bar-logo">Cake<span>Stack</span> Admin</div>
+    <div class="top-bar-right">
+      <span id="adminEmail"></span>
+      <button class="logout-btn" onclick="adminLogout()">Logout</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <!-- SIDEBAR -->
+    <nav class="sidebar">
+      <div class="sidebar-label">Orders</div>
+      <button class="sidebar-item active" onclick="setFilter('all',this)">
+        <span class="si-icon">📦</span> All Orders
+        <span class="sidebar-badge" id="sb-all">0</span>
+      </button>
+      <button class="sidebar-item" onclick="setFilter('pending',this)">
+        <span class="si-icon">🕐</span> Pending
+        <span class="sidebar-badge" id="sb-pending">0</span>
+      </button>
+      <button class="sidebar-item" onclick="setFilter('confirmed',this)">
+        <span class="si-icon">✅</span> Confirmed
+        <span class="sidebar-badge" id="sb-confirmed">0</span>
+      </button>
+      <button class="sidebar-item" onclick="setFilter('baking',this)">
+        <span class="si-icon">🎂</span> Baking
+        <span class="sidebar-badge" id="sb-baking">0</span>
+      </button>
+      <button class="sidebar-item" onclick="setFilter('out_for_delivery',this)">
+        <span class="si-icon">🚚</span> Out for Delivery
+        <span class="sidebar-badge" id="sb-out_for_delivery">0</span>
+      </button>
+      <button class="sidebar-item" onclick="setFilter('delivered',this)">
+        <span class="si-icon">🏠</span> Delivered
+        <span class="sidebar-badge" id="sb-delivered">0</span>
+      </button>
+      <button class="sidebar-item" onclick="setFilter('cancelled',this)">
+        <span class="si-icon">✕</span> Cancelled
+        <span class="sidebar-badge" id="sb-cancelled">0</span>
+      </button>
+    </nav>
+
+    <!-- CONTENT -->
+    <div class="content">
+      <!-- STATS -->
+      <div class="stats-grid">
+        <div class="stat-card"><div class="stat-label">Total Orders</div><div class="stat-value" id="stat-total">0</div><div class="stat-sub">All time</div></div>
+        <div class="stat-card"><div class="stat-label">Revenue (Total)</div><div class="stat-value" id="stat-revenue">₹0</div><div class="stat-sub">Order value</div></div>
+        <div class="stat-card"><div class="stat-label">Advance Collected</div><div class="stat-value" id="stat-advance">₹0</div><div class="stat-sub">30% of orders</div></div>
+        <div class="stat-card"><div class="stat-label">Pending Orders</div><div class="stat-value" id="stat-pending">0</div><div class="stat-sub">Awaiting confirmation</div></div>
+        <div class="stat-card"><div class="stat-label">Delivered Today</div><div class="stat-value" id="stat-delivered">0</div><div class="stat-sub">Completed</div></div>
+      </div>
+
+      <!-- FILTERS + SEARCH -->
+      <div class="filters-bar">
+        <button class="filter-chip active" onclick="setFilter('all',this)" id="fc-all">All</button>
+        <button class="filter-chip" onclick="setFilter('pending',this)" id="fc-pending">Pending</button>
+        <button class="filter-chip" onclick="setFilter('confirmed',this)" id="fc-confirmed">Confirmed</button>
+        <button class="filter-chip" onclick="setFilter('baking',this)" id="fc-baking">Baking</button>
+        <button class="filter-chip" onclick="setFilter('out_for_delivery',this)" id="fc-out_for_delivery">Out for Delivery</button>
+        <button class="filter-chip" onclick="setFilter('delivered',this)" id="fc-delivered">Delivered</button>
+        <div class="search-box">
+          <input type="text" placeholder="Search order / name…" id="searchInput" oninput="renderTable()">
+        </div>
+      </div>
+
+      <!-- TABLE -->
+      <div class="orders-table-wrap">
+        <table class="orders-table">
+          <thead>
+            <tr>
+              <th>Order ID</th>
+              <th>Customer</th>
+              <th>Items</th>
+              <th>Total</th>
+              <th>Advance</th>
+              <th>Delivery Date</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="ordersBody">
+            <tr><td colspan="8"><div class="empty-state"><span>⏳</span><p>Connecting to Firebase…</p></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ORDER DETAIL PANEL -->
+<div class="detail-overlay" id="detailOverlay" onclick="closeDetail()"></div>
+<div class="detail-panel" id="detailPanel">
+  <div class="detail-header">
+    <h3 id="detailTitle">Order Details</h3>
+    <button class="close-btn" onclick="closeDetail()">✕</button>
+  </div>
+  <div class="detail-body" id="detailBody"></div>
+</div>
+
+<!-- TOAST -->
+<div class="toast" id="toast"></div>
+
+<script>
+let _allOrders = [];
+let _activeFilter = 'all';
+
+window._renderOrders = function(orders) {
+  _allOrders = orders;
+  updateStats(orders);
+  updateSidebarBadges(orders);
+  renderTable();
+};
+
+function updateStats(orders) {
+  const totalRevenue = orders.reduce((s,o) => s + (o.totalAmount||0), 0);
+  const totalAdvance = orders.reduce((s,o) => s + (o.advanceAmount||0), 0);
+  const pending = orders.filter(o => o.status === 'pending').length;
+  const today = new Date().toISOString().split('T')[0];
+  const deliveredToday = orders.filter(o => o.status === 'delivered' && o.delivery?.date === today).length;
+
+  document.getElementById('stat-total').textContent     = orders.length;
+  document.getElementById('stat-revenue').textContent   = '₹' + totalRevenue.toLocaleString();
+  document.getElementById('stat-advance').textContent   = '₹' + totalAdvance.toLocaleString();
+  document.getElementById('stat-pending').textContent   = pending;
+  document.getElementById('stat-delivered').textContent = deliveredToday;
+}
+
+function updateSidebarBadges(orders) {
+  const counts = { all: orders.length };
+  ['pending','confirmed','baking','out_for_delivery','delivered','cancelled'].forEach(s => {
+    counts[s] = orders.filter(o => o.status === s).length;
+  });
+  Object.entries(counts).forEach(([k,v]) => {
+    const el = document.getElementById('sb-' + k);
+    if (el) el.textContent = v;
+  });
+}
+
+function setFilter(filter, btn) {
+  _activeFilter = filter;
+  document.querySelectorAll('.sidebar-item').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.filter-chip').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderTable();
+}
+
+function renderTable() {
+  const search = (document.getElementById('searchInput')?.value || '').toLowerCase();
+  let orders = _activeFilter === 'all' ? _allOrders : _allOrders.filter(o => o.status === _activeFilter);
+  if (search) {
+    orders = orders.filter(o =>
+      (o.orderId||'').toLowerCase().includes(search) ||
+      (o.customer?.name||'').toLowerCase().includes(search) ||
+      (o.customer?.phone||'').includes(search)
+    );
+  }
+
+  const tbody = document.getElementById('ordersBody');
+  if (!orders.length) {
+    tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><span>🎂</span><p>No orders found</p></div></td></tr>`;
+    return;
+  }
+
+  const statusLabel = { pending:'Pending', confirmed:'Confirmed', baking:'Baking',
+    out_for_delivery:'Out for Delivery', delivered:'Delivered', cancelled:'Cancelled' };
+
+  tbody.innerHTML = orders.map(o => {
+    const itemSummary = (o.items||[]).map(i=>`${i.emoji} ${i.name}`).join(', ').substring(0,40) + ((o.items||[]).length > 1 ? '…' : '');
+    const sl = o.status || 'pending';
+    return `<tr onclick="openDetail('${o._id}')" style="cursor:pointer">
+      <td class="order-id-cell">#${o.orderId || '—'}</td>
+      <td class="customer-cell">
+        <div class="c-name">${o.customer?.name || '—'}</div>
+        <div class="c-phone">${o.customer?.phone || ''}</div>
+      </td>
+      <td class="items-cell">${itemSummary || '—'}</td>
+      <td class="amount-cell">₹${(o.totalAmount||0).toLocaleString()}</td>
+      <td class="advance-cell">₹${(o.advanceAmount||0).toLocaleString()}</td>
+      <td class="date-cell">${o.delivery?.date || '—'}</td>
+      <td><span class="status-badge s-${sl}">${statusLabel[sl]||sl}</span></td>
+      <td onclick="event.stopPropagation()">
+        <select class="status-select" onchange="_updateStatus('${o._id}',this.value)">
+          ${['pending','confirmed','baking','out_for_delivery','delivered','cancelled']
+            .map(s=>`<option value="${s}" ${s===sl?'selected':''}>${statusLabel[s]}</option>`).join('')}
+        </select>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+// ── DETAIL PANEL ──
+function openDetail(firestoreId) {
+  const o = _allOrders.find(x => x._id === firestoreId);
+  if (!o) return;
+  document.getElementById('detailTitle').textContent = `Order #${o.orderId}`;
+  const sl = o.status || 'pending';
+  const statusLabel = { pending:'Pending',confirmed:'Confirmed',baking:'Baking',
+    out_for_delivery:'Out for Delivery',delivered:'Delivered',cancelled:'Cancelled' };
+  document.getElementById('detailBody').innerHTML = `
+    <div class="detail-section">
+      <h4>Customer</h4>
+      <div class="detail-row"><span>Name</span><span>${o.customer?.name||'—'}</span></div>
+      <div class="detail-row"><span>Phone</span><span>${o.customer?.phone||'—'}</span></div>
+      <div class="detail-row"><span>Email</span><span>${o.customer?.email||'—'}</span></div>
+    </div>
+    <div class="detail-section">
+      <h4>Delivery</h4>
+      <div class="detail-row"><span>Address</span><span>${o.delivery?.address||'—'}</span></div>
+      <div class="detail-row"><span>Date</span><span>${o.delivery?.date||'—'}</span></div>
+      <div class="detail-row"><span>Time Slot</span><span>${o.delivery?.timeSlot||'—'}</span></div>
+      <div class="detail-row"><span>Cake Message</span><span>${o.delivery?.cakeMessage||'—'}</span></div>
+      <div class="detail-row"><span>Special Notes</span><span>${o.delivery?.specialInstructions||'None'}</span></div>
+    </div>
+    <div class="detail-section">
+      <h4>Items Ordered</h4>
+      <div class="detail-items">
+        ${(o.items||[]).map(i=>`
+          <div class="detail-item">
+            <div class="detail-item-emoji">${i.emoji}</div>
+            <div class="detail-item-info"><h5>${i.name}</h5><p>Qty: ${i.qty} kg</p></div>
+            <div class="detail-item-price">₹${(i.price*i.qty).toLocaleString()}</div>
+          </div>`).join('')}
+      </div>
+    </div>
+    <div class="detail-section">
+      <h4>Payment Summary</h4>
+      <div class="detail-row"><span>Order Total</span><span>₹${(o.totalAmount||0).toLocaleString()}</span></div>
+      <div class="detail-row"><span>Advance Paid (30%)</span><span style="color:var(--mint-deep)">₹${(o.advanceAmount||0).toLocaleString()}</span></div>
+      <div class="detail-row"><span>Balance Due</span><span>₹${(o.balanceAmount||0).toLocaleString()}</span></div>
+      <div class="detail-row"><span>Payment ID</span><span style="font-size:11px">${o.payment?.razorpayPaymentId||'—'}</span></div>
+    </div>
+    <div class="detail-section">
+      <h4>Update Status</h4>
+      <div class="status-changer">
+        <select id="detailStatusSel">
+          ${['pending','confirmed','baking','out_for_delivery','delivered','cancelled']
+            .map(s=>`<option value="${s}" ${s===sl?'selected':''}>${statusLabel[s]}</option>`).join('')}
+        </select>
+        <button class="update-btn" onclick="_updateStatus('${o._id}',document.getElementById('detailStatusSel').value)">
+          Update Status
+        </button>
+      </div>
+    </div>
+  `;
+  document.getElementById('detailOverlay').classList.add('open');
+  document.getElementById('detailPanel').classList.add('open');
+}
+
+function closeDetail() {
+  document.getElementById('detailOverlay').classList.remove('open');
+  document.getElementById('detailPanel').classList.remove('open');
+}
+
+window._showToast = function(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 3000);
+};
+</script>
+</body>
+</html>
